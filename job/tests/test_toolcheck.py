@@ -36,7 +36,7 @@ def test_run_cmd_closes_stdin_and_times_out() -> None:
 def test_neo_item_is_one_line_with_fix(monkeypatch) -> None:
     monkeypatch.setattr(toolcheck, "browseros_install_paths", lambda: [])
     entry = toolcheck.neo_item([], "http://127.0.0.1:9/mcp")
-    assert entry["status"] == "missing" and "install BrowserOS" in entry["detail"]
+    assert entry["status"] == "missing" and entry["todo"] == "Install BrowserOS from browseros.com"
     monkeypatch.setattr(toolcheck, "browseros_install_paths", lambda: [Path("x")])
     monkeypatch.setattr(toolcheck, "browseros_running", lambda procs: True)
     monkeypatch.setattr(toolcheck, "mcp_answers", lambda url, timeout=3.0: (True, "HTTP 406"))
@@ -46,7 +46,7 @@ def test_neo_item_is_one_line_with_fix(monkeypatch) -> None:
 
 def test_user_facing_text_has_no_jargon() -> None:
     jargon = ("mcp", "cli", "json", "config", "plugin path", "run:", "pnpm", "pip ")
-    texts = list(toolcheck.CUA_TEXT.values())
+    texts = [t for pair in toolcheck.CUA_TEXT.values() for t in pair]
     for text in texts:
         assert not any(word in text.lower() for word in jargon), text
 
@@ -54,9 +54,11 @@ def test_user_facing_text_has_no_jargon() -> None:
 def test_cua_item_reports_install_and_daemon(monkeypatch) -> None:
     monkeypatch.setattr(toolcheck, "cua_path", lambda: None)
     entry = toolcheck.cua_item()
-    assert entry["status"] == "missing" and "isn't installed" in entry["detail"]
+    assert entry["status"] == "pending" and "I'll install it" in entry["detail"] and "todo" not in entry
+    monkeypatch.setattr(toolcheck, "cua_install", lambda: None)
+    assert "cua.ai/docs/cua-driver" in toolcheck.cua_item(fix=True)["todo"]  # installer failed: user step
     monkeypatch.setattr(toolcheck, "cua_path", lambda: "cua-driver")
     monkeypatch.setattr(toolcheck, "run_cmd", lambda args, timeout=30: (0, "Cua Driver daemon is not running"))
-    assert "isn't running" in toolcheck.cua_item()["detail"]
+    assert toolcheck.cua_item()["detail"] == "Not running."
     monkeypatch.setattr(toolcheck, "run_cmd", lambda args, timeout=30: (0, "Cua Driver daemon is running"))
     assert toolcheck.cua_item() == {"label": toolcheck.CUA, "status": "ok", "detail": ""}

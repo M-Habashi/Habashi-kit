@@ -5,12 +5,12 @@ Subcommands:
   card <payload.json | ->   Render any report payload (checklist, kv, table, list, note, job blocks).
   job --status S --title T  One job's row: ID, status, company, position, date and time.
   preflight --workspace W   Inspect a workspace + tools and render the Step 1 preflight checklist.
-  tools                     Check BrowserOS Neo, the Cua Driver desktop helper, and local scripts only.
+  tools                     Check the three required tools: BrowserOS Neo, the Cua Driver, helper tools.
   next --workspace W        Show the single next step ("start" / "what's next"); --json adds `action`.
   ledger --workspace W      Render the application ledger (latest state per role).
 
 Exit codes: 0 = rendered and ready, 2 = preflight/tools found a blocker (missing required
-documents, or BrowserOS Neo not usable), 1 = usage or input error.
+documents, or a required tool not usable), 1 = usage or input error.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ ICONS = {
     "info": '<path d="M12 7v5l3 2"/>',
     "muted": '<path d="M7 12h10"/>',
 }
-BLOCK_TYPES = {"checklist", "kv", "table", "list", "note", "job"}
+BLOCK_TYPES = {"checklist", "kv", "table", "list", "note", "job", "progress"}
 
 CSS = """
 :where(:root){color-scheme:light dark}
@@ -111,6 +111,34 @@ ul.ls{margin:0;padding:10px 0 10px 18px;display:flex;flex-direction:column;gap:4
 .jb td.j a:hover{text-decoration:underline}
 .jb .w{color:var(--hk-muted)}
 .jb td.d{text-align:right;color:var(--hk-muted);font-variant-numeric:tabular-nums}
+.jb td.d span{white-space:nowrap}
+.jb td.br{display:none}
+@media (max-width:560px){
+.jb,.jb tbody{display:block}
+.jb tr{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;padding:9px 12px;border-top:1px solid var(--hk-line)}
+.jb tr:first-child{border-top:0}
+.jb td{display:block;padding:0;border:0;width:auto}
+.jb td.n{width:auto;min-width:16px}
+.jb td.d{margin-left:auto}
+.jb td.br{display:block;order:1;flex-basis:100%;height:3px}
+.jb td.c,.jb td.j{order:2;white-space:normal}
+.jb td.c{padding-left:26px}
+.jb td.j{flex:1;min-width:0}
+.jb td.j::before{content:"· ";color:var(--hk-muted)}
+.jb td.c+td.j{margin-left:-6px}
+.jb .w{display:none}}
+.pg{display:flex;flex-direction:column;gap:8px}
+.pg-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.pg-h b{font-weight:600}
+.pg-h span{color:var(--hk-muted);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pg-s{display:flex;gap:10px}
+.st{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden}
+.bar i{flex:1;background:var(--hk-line)}
+.bar i.on{background:var(--hk-ok)}
+.cap{font-size:12px;color:var(--hk-muted);font-variant-numeric:tabular-nums}
+.cap span{opacity:.8;white-space:nowrap}
+.st.now .cap{color:var(--hk-fg);font-weight:600}
 .note{border-left:3px solid var(--t);background:color-mix(in srgb,var(--t) 10%,transparent);border-radius:var(--radius,10px);padding:10px 14px}
 """
 
@@ -144,6 +172,8 @@ def summary_badge(payload: dict[str, Any]) -> tuple[str, str] | None:
     """Return (text, tone) for the header pill; explicit 'badge'/'tone' win."""
     if payload.get("badge"):
         return str(payload["badge"]), str(payload.get("tone", "info"))
+    if any(b.get("type") == "progress" for b in payload.get("blocks", [])):
+        return None  # the progress bar already says how far along it is
     statuses = [
         str(item.get("status", "")).lower()
         for block in payload.get("blocks", [])
@@ -196,10 +226,12 @@ def job_cells(block: dict[str, Any]) -> list[str]:
 
 
 def render_jobs_html(blocks: list[dict[str, Any]]) -> str:
-    """Jobs as one-line rows of a single table that scrolls sideways when narrow."""
+    """Jobs as one-line rows of a single table; on a phone the text wraps so the date stays in view."""
     rows = []
     for number, block in enumerate(blocks, 1):
         ident, status, company, _, moment = job_cells(block)
+        stamp = " ".join(f"<span>{esc(part)}</span>" for part in moment.split(" - ", 1))
+        stamp = stamp.replace("</span> <span>", "</span> <span>- ", 1)
         title = esc(block.get("title", ""))
         if block.get("url"):
             title = f'<a href="{esc(block["url"])}" target="_blank" rel="noopener">{title}</a>'
@@ -207,14 +239,35 @@ def render_jobs_html(blocks: list[dict[str, Any]]) -> str:
         rows.append(
             f'<tr><td class="n">{number}.</td><td class="i">{esc(ident)}</td>'
             f'<td class="s" style="--t:{TONES[tone_of(block.get("status", ""))]}">{esc(status)}</td>'
-            f'<td class="c">{esc(company)}</td><td class="j">{title}{place}</td><td class="d">{esc(moment)}</td></tr>')
+            f'<td class="c">{esc(company)}</td><td class="j">{title}{place}</td><td class="d">{stamp}</td><td class="br"></td></tr>')
     return f'<div class="jobs"><table class="jb"><tbody>{"".join(rows)}</tbody></table></div>'
+
+
+def progress_counts(block: dict[str, Any]) -> tuple[int, int]:
+    steps = block.get("steps", [])
+    return sum(int(s.get("done", 0)) for s in steps), sum(int(s.get("total", 0)) for s in steps)
+
+
+def render_progress_html(block: dict[str, Any]) -> str:
+    """A segmented bar: one segment per item, grouped by step; the first unfinished step is bold."""
+    done, total = progress_counts(block)
+    current = next((i for i, s in enumerate(block.get("steps", [])) if s.get("done", 0) < s.get("total", 0)), None)
+    groups = []
+    for i, step in enumerate(block.get("steps", [])):
+        n, of = int(step.get("done", 0)), int(step.get("total", 0))
+        segs = "".join(f'<i class="on"></i>' if j < n else "<i></i>" for j in range(of))
+        groups.append(f'<div class="st{" now" if i == current else ""}"><div class="bar">{segs}</div>'
+                      f'<div class="cap">{i + 1}. {esc(step.get("label", ""))} <span>{n}/{of}</span></div></div>')
+    return (f'<div class="pg"><div class="pg-h"><b>{esc(block.get("label", "Getting started"))}</b>'
+            f'<span>{done} of {total} done</span></div><div class="pg-s">{"".join(groups)}</div></div>')
 
 
 def render_block_html(block: dict[str, Any]) -> str:
     kind = block["type"]
     if kind == "job":
         return render_jobs_html([block])
+    if kind == "progress":
+        return render_progress_html(block)
     heading = f'<h2>{esc(block["heading"])}</h2>' if block.get("heading") else ""
     if kind == "note":
         tone = block.get("tone", "info")
@@ -323,6 +376,11 @@ def render_text(payload: dict[str, Any]) -> str:
                 lines.append("  " + "  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
         elif kind == "list":
             lines.extend(f"  - {x}" for x in block.get("items", []))
+        elif kind == "progress":
+            done, total = progress_counts(block)
+            lines.append(f"{block.get('label', 'Getting started')}  {'▰' * done}{'▱' * (total - done)}  {done} of {total} done")
+            lines.append("  " + "   ".join(f"{i}. {s.get('label', '')} {s.get('done', 0)}/{s.get('total', 0)}"
+                                           for i, s in enumerate(block.get("steps", []), 1)))
         else:  # note
             lines.append(f"  NOTE: {block.get('text', '')}")
     return "\n".join(lines) + "\n"
@@ -340,7 +398,6 @@ ANSWERS_REQUIRED = (
     "Target Roles",
     "Target Locations / Work Mode",
 )
-RULES_DEFAULTS = {"author_name": "Your Name", "file_prefix": "Your_Name_Cover_Letter"}
 
 
 def field_value(text: str, label: str) -> str | None:
@@ -364,6 +421,7 @@ PLAIN_NAMES = {
     "Will You Now or in the Future Require Visa Sponsorship?": "visa sponsorship",
     "Earliest Available Start Date": "start date", "Salary Expectation Rule": "salary preference",
     "Target Roles": "jobs you want", "Target Locations / Work Mode": "where you want to work",
+    "Companies to Prefer": "companies to look at first", "Companies to Avoid": "companies to skip",
 }
 
 
@@ -378,22 +436,6 @@ def check_md(path: Path, labels: tuple[str, ...], name: str, purpose: str) -> di
     if PLACEHOLDER.findall(text):
         return {"label": name, "status": "warn", "detail": "A few optional details are still blank."}
     return {"label": name, "status": "ok", "detail": ""}
-
-
-def check_rules(path: Path) -> dict[str, str]:
-    if not path.is_file():
-        return {"label": "Cover-letter settings", "status": "missing", "detail": "Not set up yet. I'll create it."}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return {"label": "Cover-letter settings", "status": "missing", "detail": "The settings file is damaged. I'll rebuild it."}
-    stale = [k for k, default in RULES_DEFAULTS.items() if str(data.get(k, default)).strip() in ("", default)]
-    if "Current or Primary Employer" in data.get("employer_order", []):
-        stale.append("employer_order")
-    if stale:
-        return {"label": "Cover-letter settings", "status": "missing",
-                "detail": "Still needed: your name, file name, and job history order. I'll fill these from your resume."}
-    return {"label": "Cover-letter settings", "status": "ok", "detail": ""}
 
 
 def module_ok(name: str) -> bool:
@@ -413,33 +455,92 @@ def parse_tool(spec: str) -> dict[str, str]:
 def preflight_payload(workspace: Path, tools: list[str] | None = None, system: bool = True,
                       live: bool = False, neo_url: str = toolcheck.NEO_URL_DEFAULT,
                       neo_agent: str | None = None, fix: bool = False) -> dict[str, Any]:
-    documents = document_items(workspace)
-    blocks: list[dict[str, Any]] = [
-        tools_block(tools, system, live, neo_url, neo_agent, fix),
-        {"type": "checklist", "heading": "Your documents", "items": documents},
-    ]
+    """Getting started, in order: 1. Tools, 2. Documents, 3. Your information."""
+    sections = setup_sections(workspace, tools_block(tools, system, live, neo_url, neo_agent, fix))
+    blocks: list[dict[str, Any]] = [progress_block(sections), *sections]
+    todo = user_todo(sections[0])
+    if todo:
+        blocks.append(todo)
     if blocking(blocks):
-        blocks.append({"type": "note", "tone": "danger", "text": NEO_BLOCKED})
-    elif any(i["status"] == "missing" for i in documents):
-        blocks.append({"type": "note", "tone": "danger",
-                       "text": "I'll pause applications until the items above are ready. I'll fill most of them from your resume."})
-    elif cua_note(blocks[0]):
-        blocks.append(cua_note(blocks[0]))
+        blocks.append({"type": "note", "tone": "danger", "text": TOOLS_BLOCKED})
     return {"title": "Setup check", "blocks": blocks}
 
 
-def document_items(workspace: Path) -> list[dict[str, str]]:
+def setup_unfinished(blocks: list[dict[str, Any]]) -> bool:
+    """True while a document or information item (steps 2-3) isn't done."""
+    return any(i["status"] not in DONE + ("optional",) for b in blocks
+               if b.get("heading") in ("2. Documents", "3. Your information") for i in b["items"])
+
+
+def pdfs_in(workspace: Path) -> list[Path]:
     docs = workspace / "docs"
-    pdfs = sorted(p.name for p in docs.glob("*.pdf")) if docs.is_dir() else []
+    return sorted(docs.glob("*.pdf")) if docs.is_dir() else []
+
+
+def converted(pdf: Path) -> bool:
+    md = pdf.with_suffix(".md")
+    return md.is_file() and md.stat().st_mtime >= pdf.stat().st_mtime
+
+
+def document_items(workspace: Path) -> list[dict[str, str]]:
+    """Step 2. Only the resume needs the user (red); the agent reads it and fills the profile
+    (and, silently, the cover-letter settings) itself, so that line just says so (pending)."""
+    pdfs = pdfs_in(workspace)
+    profile = check_md(workspace / "profile.md", PROFILE_REQUIRED, "", "")["status"]
+    if not pdfs:
+        mine = {"status": "pending", "detail": "After you share your resume."}
+    elif profile in DONE and all(converted(p) for p in pdfs):
+        mine = {"status": "ok", "detail": ""}
+    else:
+        mine = {"status": "pending", "detail": "I'll fill this in from your resume."}
     return [
         {"label": "Your resume", "status": "ok" if pdfs else "missing",
-         "detail": "" if pdfs else "Please share your resume as a PDF file."},
-        check_md(workspace / "profile.md", PROFILE_REQUIRED, "Your profile", "Contact header"),
-        check_md(workspace / "answers.md", ANSWERS_REQUIRED, "Your standard answers", "Authorization, availability, salary and targets"),
-        check_rules(workspace / "rules.json"),
+         "detail": "" if pdfs else "Please share it as a PDF, with any extras below."},
+        {"label": "Your profile", **mine},
         {"label": "Extras (if you have them)", "status": "optional",
-         "detail": "Certificates or licenses, transcripts, references, portfolio"},
+         "detail": "Certificates or licenses, transcripts, a cover-letter template, portfolio"},
     ]
+
+
+def info_items(workspace: Path) -> list[dict[str, str]]:
+    """Step 3: what only the user can tell, asked in one message (the `ask_info` card)."""
+    answers_path = workspace / "answers.md"
+    answers = answers_path.read_text(encoding="utf-8") if answers_path.is_file() else ""
+    answered = answers_path.is_file() and not unfilled(answers, ANSWERS_REQUIRED)
+    plan_ok = bool(answer_value(answers, SEARCH_CONFIRMED))
+    return [
+        {"label": "Your answers", "status": "ok" if answered else "pending",
+         "detail": "" if answered else "Work authorization, start date, salary. I'll ask in one message."},
+        {"label": "Your search plan", "status": "ok" if plan_ok else "pending",
+         "detail": "" if plan_ok else "Jobs, places and companies, in the same message."},
+    ]
+
+
+def setup_sections(workspace: Path, tools: dict[str, Any]) -> list[dict[str, Any]]:
+    return [dict(tools, heading="1. Tools"),
+            {"type": "checklist", "heading": "2. Documents", "items": document_items(workspace)},
+            {"type": "checklist", "heading": "3. Your information", "items": info_items(workspace)}]
+
+
+DONE = ("ok", "warn")  # "warn" = only optional details are blank
+STEP_LABELS = ("Tools", "Documents", "Your info")  # short, so the bar fits a phone
+
+
+def progress_block(sections: list[dict[str, Any]]) -> dict[str, Any]:
+    steps = []
+    for section in sections:
+        counted = [i for i in section["items"] if i["status"] != "optional"]
+        steps.append({"label": STEP_LABELS[len(steps)] if len(steps) < len(STEP_LABELS) else section["heading"],
+                      "done": sum(i["status"] in DONE for i in counted), "total": len(counted)})
+    return {"type": "progress", "label": "Getting started", "steps": steps}
+
+
+def user_todo(tools: dict[str, Any]) -> dict[str, Any] | None:
+    """Every step only the user can do for the tools, in one list, so they are asked once."""
+    steps = [i["todo"] for i in tools["items"] if i.get("todo")]
+    if not steps:
+        return None
+    return {"type": "list", "heading": 'Please do these, then say "done"', "items": steps}
 
 
 # --------------------------------------------------------------------------- what's next
@@ -454,25 +555,41 @@ def plural(n: int, word: str = "application") -> str:
 def next_payload(workspace: Path, system: bool = True, neo_url: str = toolcheck.NEO_URL_DEFAULT,
                  neo_agent: str | None = None) -> dict[str, Any]:
     """Pick the single next step from the current state. `action` tells the agent what to do;
-    the card tells the user in plain words."""
-    def step(action: str, text: str, rows: list[list[str]] | None = None) -> dict[str, Any]:
-        blocks: list[dict[str, Any]] = [{"type": "kv", "rows": rows}] if rows else []
+    the card tells the user in plain words. Setup runs in order: tools, documents, information."""
+    sections = setup_sections(workspace, tools_block(None, system, False, neo_url, neo_agent))
+    progress = progress_block(sections)
+    done, total = progress_counts(progress)
+
+    def step(action: str, text: str, rows: list[list[str]] | None = None,
+             extra: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        blocks: list[dict[str, Any]] = [progress] if done < total else []
+        if rows:
+            blocks.append({"type": "kv", "rows": rows})
+        blocks += extra or []
         blocks.append({"type": "note", "tone": "info", "text": text})
         return {"title": "What's next", "action": action, "blocks": blocks}
 
-    apps = tools_block(None, system, False, neo_url, neo_agent)
-    browser = next(i for i in apps["items"] if i["label"] == toolcheck.BROWSER)
-    if browser["status"] in ("missing", "blocked"):
-        return step("fix_browser", browser["detail"])
+    tools = sections[0]
+    if blocking([tools]):
+        todo = user_todo(tools)
+        if todo:
+            return step("fix_tools", "I need these before I can apply. Do them all, then say \"done\".", extra=[todo])
+        return step("fix_tools", "I'll set up the missing tools myself first.")
 
-    docs = {i["label"]: i for i in document_items(workspace)}
+    docs = {i["label"]: i for i in sections[1]["items"]}
     if docs["Your resume"]["status"] == "missing":
-        return step("share_resume", "Please share your resume as a PDF file. I'll take it from there.")
-    if "missing" in (docs["Your profile"]["status"], docs["Cover-letter settings"]["status"]):
-        return step("fill_from_resume", "I'll read your resume and fill in your profile. Then I'll ask you a few short questions.")
-    if docs["Your standard answers"]["status"] == "missing":
-        return step("ask_answers", "I have a few short questions: the jobs you want, where you want to work, "
-                                   "your work authorization, start date, and salary preference.")
+        return step("share_resume", "Please share your resume as a PDF, plus any of these if you have them: "
+                                    "certificates or licenses, transcripts, references, portfolio. All at once is best.")
+    if docs["Your profile"]["status"] not in DONE:
+        return step("fill_from_resume", "I'll read your documents and fill in your profile myself. "
+                                        "Then I'll ask my few questions in one message.")
+
+    answers = (workspace / "answers.md").read_text(encoding="utf-8") if (workspace / "answers.md").is_file() else ""
+    if any(i["status"] not in DONE for i in sections[2]["items"]):
+        return step("ask_info", "Please fill in anything marked \"Not set yet\" and correct anything wrong, "
+                                "all in one reply. Then I'll start searching.",
+                    [[PLAIN_NAMES.get(label, label).capitalize(), answer_value(answers, label) or "Not set yet"]
+                     for label in INFO_QUESTIONS])
 
     lg = load_ledger_module()
     ledger_path, rules_path = lg.resolve_paths(workspace, None)
@@ -485,21 +602,18 @@ def next_payload(workspace: Path, system: bool = True, neo_url: str = toolcheck.
     names = lambda entries: ", ".join(str(e.get("employer", "")) for e in entries[:3]) + ("..." if len(entries) > 3 else "")
     if waiting:
         return step("answer_waiting", f"{plural(len(waiting))} {'needs' if len(waiting) == 1 else 'need'} an answer from you ({names(waiting)}). "
-                                      "I'll ask the questions one at a time.", rows)
+                                      "I'll ask all the questions in one message.", rows)
     if open_apps:
         return step("finish_open", f"I'll finish or confirm {plural(len(open_apps), 'open application')}: {names(open_apps)}.", rows)
-    answers = (workspace / "answers.md").read_text(encoding="utf-8") if (workspace / "answers.md").is_file() else ""
-    plan = {label: answer_value(answers, label) for label in SEARCH_PLAN}
-    if not answer_value(answers, SEARCH_CONFIRMED):
-        return step("confirm_search", "Before I search, please check this plan. Say \"looks good\", "
-                                      "or tell me what to change.",
-                    [[label, value or "Not set yet"] for label, value in plan.items()])
-    roles = plan["Target Roles"] or "matching"
+    roles = answer_value(answers, "Target Roles") or "matching"
     return step("find_jobs", f"I'll look for new {roles} jobs and show you a short list to approve.", rows)
 
 
-SEARCH_PLAN = ("Target Roles", "Target Locations / Work Mode", "Companies to Prefer", "Companies to Avoid")
 SEARCH_CONFIRMED = "Search Plan Confirmed On"
+# Step 3, asked in one message: the search plan first, then the standard answers.
+INFO_QUESTIONS = ("Target Roles", "Target Locations / Work Mode", "Companies to Prefer", "Companies to Avoid",
+                  "Authorized to Work in Target Country Today?", "Will You Now or in the Future Require Visa Sponsorship?",
+                  "Earliest Available Start Date", "Salary Expectation Rule")
 
 
 def answer_value(text: str, label: str) -> str:
@@ -508,9 +622,7 @@ def answer_value(text: str, label: str) -> str:
     return "" if not value or PLACEHOLDER.search(value) else value
 
 
-NEO_BLOCKED = "The browser must work before I can apply for you. See the browser line above."
-NO_CUA = ("I need the desktop helper for pop-ups such as LinkedIn sign-in. "
-          "See the desktop helper line above.")
+TOOLS_BLOCKED = "All three tools must work before I can apply for you."
 
 
 def local_problems() -> list[str]:
@@ -535,43 +647,44 @@ def fix_local(problems: list[str]) -> None:
             toolcheck.run_cmd([pnpm, "--dir", str(NEO_DIR), "install"], timeout=300)
 
 
+HELPERS = "Helper tools"
+
+
 def local_item(fix: bool = False) -> dict[str, str]:
     problems = local_problems()
     if problems and fix:
         fix_local(problems)
         problems = local_problems()
     if not problems:
-        return {"label": "Helper tools", "status": "ok", "detail": ""}
-    if problems == ["node"]:
-        return {"label": "Helper tools", "status": "warn", "detail": "Please install Node.js (nodejs.org), then tell me."}
-    return {"label": "Helper tools", "status": "warn",
-            "detail": "Some helper tools are missing. I'll set them up before making cover letters."}
+        return toolcheck.item(HELPERS, "ok", "")
+    if "node" in problems:
+        return toolcheck.item(HELPERS, "missing", "Node.js is missing.", "Install Node.js from nodejs.org")
+    return toolcheck.item(HELPERS, "pending", "Some are missing. I'll set them up.")
 
 
 def tools_block(tools: list[str] | None, system: bool, live: bool, neo_url: str,
                 neo_agent: str | None = None, fix: bool = False) -> dict[str, Any]:
+    """All three tools are required: browser, desktop helper, helper tools."""
     if system:
         neo, cua = toolcheck.system_items(neo_url, live, neo_agent, fix)
+        local = local_item(fix)
     else:
         skipped = {"label": "", "status": "skipped", "detail": "--offline"}
         neo = dict(skipped, label=toolcheck.BROWSER)
         if neo_agent and neo_agent.lower().startswith("error"):
-            neo = {"label": neo["label"], "status": "missing",
-                   "detail": "I can't connect to BrowserOS. Please close and reopen it, then tell me."}
+            neo = toolcheck.item(neo["label"], "missing", "I can't connect to it.", "Close BrowserOS and open it again")
         cua = dict(skipped, label=toolcheck.CUA)
-    items = [neo, cua, local_item(fix and system)] + [parse_tool(t) for t in (tools or [])]
-    return {"type": "checklist", "heading": "Apps", "items": items}
+        local = dict(skipped, label=HELPERS)
+    items = [neo, cua, local] + [parse_tool(t) for t in (tools or [])]
+    return {"type": "checklist", "heading": "Tools", "items": items}
 
 
-def cua_note(block: dict[str, Any]) -> dict[str, Any] | None:
-    if any(i["label"] == toolcheck.CUA and i["status"] not in ("ok", "skipped") for i in block["items"]):
-        return {"type": "note", "tone": "warning", "text": NO_CUA}
-    return None
+REQUIRED_TOOLS = (toolcheck.BROWSER, toolcheck.CUA, HELPERS)
 
 
 def blocking(blocks: list[dict[str, Any]]) -> bool:
-    """True when BrowserOS Neo is unusable (applications cannot run)."""
-    return any(i["label"] == toolcheck.BROWSER and i["status"] in ("missing", "blocked")
+    """True when a required tool isn't ready yet (red = the user must act, pending = the agent will)."""
+    return any(i["label"] in REQUIRED_TOOLS and i["status"] in ("missing", "blocked", "pending")
                for b in blocks for i in b.get("items", []))
 
 
@@ -579,11 +692,12 @@ def tools_payload(tools: list[str] | None, system: bool, live: bool, neo_url: st
                   neo_agent: str | None = None, fix: bool = False) -> dict[str, Any]:
     block = tools_block(tools, system, live, neo_url, neo_agent, fix)
     blocks = [block]
+    todo = user_todo(block)
+    if todo:
+        blocks.append(todo)
     if blocking(blocks):
-        blocks.append({"type": "note", "tone": "danger", "text": NEO_BLOCKED})
-    elif cua_note(block):
-        blocks.append(cua_note(block))
-    return {"title": "App check", "blocks": blocks}
+        blocks.append({"type": "note", "tone": "danger", "text": TOOLS_BLOCKED})
+    return {"title": "Tool check", "blocks": blocks}
 
 
 # --------------------------------------------------------------------------- ledger
@@ -722,8 +836,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     if args.command == "preflight":
-        docs = next(b["items"] for b in payload["blocks"] if b.get("heading") == "Your documents")
-        return 2 if any(i["status"] == "missing" for i in docs) or blocking(payload["blocks"]) else 0
+        return 2 if setup_unfinished(payload["blocks"]) or blocking(payload["blocks"]) else 0
     if args.command == "tools":
         return 2 if blocking(payload["blocks"]) else 0
     return 0

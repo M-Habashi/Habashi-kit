@@ -24,6 +24,7 @@ def run(script: Path, *args: str, stdin: str | None = None) -> subprocess.Comple
 
 def fill_workspace(ws: Path) -> None:
     (ws / "docs" / "Sample_Resume.pdf").write_bytes(b"%PDF-1.4 sample")
+    (ws / "docs" / "Sample_Resume.md").write_text("# Sample_Resume", encoding="utf-8")
     profile = (ws / "profile.md").read_text(encoding="utf-8")
     for label, value in {
         "Full Name": "Sample Candidate", "Email": "candidate@example.com", "Phone": "+1-555-010-2020",
@@ -85,15 +86,21 @@ def test_preflight_fresh_workspace_pauses(tmp_path: Path) -> None:
               "--tool", "BrowserOS Neo MCP=warn:Not connected")
     assert res.returncode == 2
     assert "MISSING   Your resume" in res.stdout
-    assert "Still needed: full name" in res.stdout and "job history order" in res.stdout
+    # only the resume is asked for; what the agent fills itself is never asked
+    assert res.stdout.count("MISSING") == 1 and "file name" not in res.stdout and "Cover-letter" not in res.stdout
     assert ".md" not in res.stdout and "json" not in res.stdout.lower()  # no file names for non-technical users
     assert "BrowserOS Neo MCP - Not connected" in res.stdout
+    assert "1. Tools" in res.stdout and "2. Documents" in res.stdout and "3. Your information" in res.stdout
+    assert "Getting started  " in res.stdout and "of 8 done" in res.stdout
 
 
 def test_preflight_filled_workspace_passes_and_writes_file(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     run(INIT, str(ws))
     fill_workspace(ws)
+    answers = (ws / "answers.md").read_text(encoding="utf-8").replace(
+        "`<Date the user approved the roles, places and companies to search>`", "`2026-11-23`")
+    (ws / "answers.md").write_text(answers, encoding="utf-8")
     out = ws / "output" / "render" / "preflight.html"
     res = run(RENDER, "preflight", "--workspace", str(ws), "--offline", "--out", str(out))
     assert res.returncode == 0, res.stdout + res.stderr
@@ -124,9 +131,10 @@ def test_tools_offline_and_blocking_neo(tmp_path: Path) -> None:
     res = run(RENDER, "tools", "--offline", "--format", "text")
     assert res.returncode == 0 and "Browser (BrowserOS)" in res.stdout and "SKIPPED" in res.stdout
     tools_lines = [l for l in res.stdout.splitlines() if l.startswith("  ")]
-    assert len(tools_lines) == 3  # one line per tool: Neo, Cua Driver, local scripts
+    assert len(tools_lines) == 3  # one line per required tool: Neo, Cua Driver, helper tools
     blocked = run(RENDER, "tools", "--offline", "--format", "text", "--neo-agent", "error:refused")
-    assert blocked.returncode == 2 and "browser must work" in blocked.stdout and "MCP" not in blocked.stdout
+    assert blocked.returncode == 2 and "tools must work" in blocked.stdout and "MCP" not in blocked.stdout
+    assert 'then say "done"' in blocked.stdout and "- Close BrowserOS and open it again" in blocked.stdout
 
 
 def test_preflight_blocks_on_unusable_neo(tmp_path: Path) -> None:
@@ -135,7 +143,20 @@ def test_preflight_blocks_on_unusable_neo(tmp_path: Path) -> None:
     fill_workspace(ws)
     res = run(RENDER, "preflight", "--workspace", str(ws), "--offline", "--format", "text",
               "--neo-agent", "error:refused")
-    assert res.returncode == 2 and "browser must work" in res.stdout
+    assert res.returncode == 2 and "tools must work" in res.stdout
+
+
+def test_missing_tools_become_one_todo_list() -> None:
+    sys.path.insert(0, str(RENDER.parent))
+    import render  # noqa: E402
+
+    tools = {"type": "checklist", "items": [
+        {"label": render.toolcheck.BROWSER, "status": "missing", "detail": "Not installed.", "todo": "Install BrowserOS"},
+        {"label": render.toolcheck.CUA, "status": "pending", "detail": "Not installed yet. I will install it."},
+        {"label": render.HELPERS, "status": "missing", "detail": "Node.js is missing.", "todo": "Install Node.js"}]}
+    assert render.user_todo(tools)["items"] == ["Install BrowserOS", "Install Node.js"]
+    assert render.blocking([tools])
+    assert render.blocking([{"items": [dict(tools["items"][1])]}])  # the desktop helper alone also blocks
 
 
 def next_action(ws: Path, *extra: str) -> str:
@@ -147,15 +168,17 @@ def next_action(ws: Path, *extra: str) -> str:
 def test_next_walks_the_user_through_setup_and_applications(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     run(INIT, str(ws))
-    assert next_action(ws, "--neo-agent", "error:refused") == "fix_browser"
+    assert next_action(ws, "--neo-agent", "error:refused") == "fix_tools"
     assert next_action(ws) == "share_resume"
     (ws / "docs" / "Sample_Resume.pdf").write_bytes(b"%PDF-1.4 sample")
     assert next_action(ws) == "fill_from_resume"
     fill_workspace(ws)
-    assert next_action(ws) == "confirm_search"
-    plan = json.loads(run(RENDER, "next", "--workspace", str(ws), "--offline", "--json").stdout)
-    assert ["Target Roles", "Filled"] in plan["blocks"][0]["rows"]
-    assert ["Companies to Avoid", "Not set yet"] in plan["blocks"][0]["rows"]
+    assert next_action(ws) == "ask_info"
+    card = json.loads(run(RENDER, "next", "--workspace", str(ws), "--offline", "--json").stdout)
+    assert card["blocks"][0]["type"] == "progress"
+    rows = next(b["rows"] for b in card["blocks"] if b["type"] == "kv")
+    assert ["Jobs you want", "Filled"] in rows and ["Companies to skip", "Not set yet"] in rows
+    assert len(rows) == 8  # every step-3 question in one card
     answers = (ws / "answers.md").read_text(encoding="utf-8").replace(
         "`<Date the user approved the roles, places and companies to search>`", "`2026-11-23`")
     (ws / "answers.md").write_text(answers, encoding="utf-8")
@@ -183,6 +206,28 @@ def test_html_cards_theme_for_light_and_dark() -> None:
         assert css.count(f"--hk-fb-{name}:") == 3, name
 
 
+def test_progress_bar_counts_steps() -> None:
+    payload = {"title": "x", "blocks": [{"type": "progress", "label": "Getting started", "steps": [
+        {"label": "Tools", "done": 3, "total": 3}, {"label": "Documents", "done": 1, "total": 4},
+        {"label": "Your information", "done": 0, "total": 2}]}]}
+    page = run(RENDER, "card", "-", stdin=json.dumps(payload)).stdout
+    assert "4 of 9 done" in page and page.count('<i class="on">') == 4 and 'class="st now"' in page
+    text = run(RENDER, "card", "-", "--format", "text", stdin=json.dumps(payload)).stdout
+    assert "▰▰▰▰▱▱▱▱▱  4 of 9 done" in text and "2. Documents 1/4" in text
+
+
+def test_docs_to_md_saves_text(tmp_path: Path) -> None:
+    fitz = pytest.importorskip("fitz")
+    (tmp_path / "docs").mkdir()
+    doc = fitz.open()
+    doc.new_page().insert_text((72, 72), "Sample Candidate - Analyst")
+    doc.save(tmp_path / "docs" / "Resume.pdf")
+    res = run(JOB_ROOT / "scripts" / "docs_to_md.py", str(tmp_path))
+    assert res.returncode == 0, res.stderr
+    assert "Sample Candidate - Analyst" in (tmp_path / "docs" / "Resume.md").read_text(encoding="utf-8")
+    assert "up to date" in run(JOB_ROOT / "scripts" / "docs_to_md.py", str(tmp_path)).stdout
+
+
 def test_job_card_has_one_status_and_the_basics(tmp_path: Path) -> None:
     out = tmp_path / "job.html"
     res = run(RENDER, "job", "--status", "filled", "--id", "REQ-1042", "--title", "Project Analyst",
@@ -190,7 +235,7 @@ def test_job_card_has_one_status_and_the_basics(tmp_path: Path) -> None:
               "--url", "https://example.com/jobs/1", "--out", str(out))
     assert res.returncode == 0, res.stderr
     page = out.read_text(encoding="utf-8")
-    assert "Filled" in page and "REQ-1042" in page and "Nov, 26 - 09:05" in page and "Project Analyst" in page
+    assert "Filled" in page and "REQ-1042" in page and "Nov, 26</span> <span>- 09:05" in page and "Project Analyst" in page
     assert 'href="https://example.com/jobs/1"' in page and "var(--hk-warn)" in page and "<h1>" not in page and page.count("<tr") == 1
     text = run(RENDER, "job", "--status", "blocked", "--title", "Bridge Engineer", "--id", "R-1",
                "--date", "2026-11-26", "--format", "text").stdout

@@ -8,16 +8,21 @@ Use BrowserOS Neo for all web work. It is the user's real browser profile with l
 
 1. **Check**: Is the BrowserOS app running with a real browser window? A background `browseros-claw-server` process alone isn't enough. Does the Neo MCP answer `tabs` with action `list`?
 2. **Debug**: Read the error and retry the call once. For a stuck or broken tab, open a new tab rather than restarting the browser.
-3. **Not installed**: Tell the user and ask them to install BrowserOS Neo. Wait for them.
+3. **Not installed**: Put "Install BrowserOS from browseros.com" in the single to-do message with every other missing tool, then wait for "done".
 4. **Installed but closed, frozen, or erroring**: Use the Cua Driver (§3) to open BrowserOS or fix it (relaunch the app, dismiss its dialog). Close the OS session, then continue in Neo.
 5. Don't close BrowserOS windows that hold active sessions just to clear one stuck tab.
 
 ## 3. Desktop Helper (Cua Driver): Windows Outside the Browser
 
-Required next to BrowserOS Neo: **Cua Driver**, an open-source computer-use driver for Windows, macOS and Linux that any agent can call: https://github.com/trycua/cua (docs: https://cua.ai/docs/cua-driver).
+Required, with BrowserOS Neo and the helper tools: **Cua Driver**, an open-source computer-use driver for Windows, macOS and Linux that any agent can call. Source: https://github.com/trycua/cua/tree/main/libs/cua-driver. Install guide: https://cua.ai/docs/cua-driver/quickstart.
 
-- **Install** (official command from its README): Windows `irm https://cua.ai/driver/install.ps1 | iex`. Check with `cua-driver doctor` and `cua-driver status`.
-- **Call it** as an MCP server (`cua-driver mcp`) or from the shell: `cua-driver call <tool> '<json>'`; `cua-driver list-tools` and `cua-driver describe <tool>` show the tools.
+- **Install** (`render.py preflight --fix` runs these for you; official commands from the quickstart):
+  - Windows (PowerShell): `irm https://cua.ai/driver/install.ps1 | iex`, then `cua-driver autostart kick` (or `cua-driver serve` in a terminal you leave open).
+  - macOS: `/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"`, then `cua-driver permissions grant`. The user must turn on CuaDriver under Accessibility and Screen Recording in System Settings, and accept if macOS asks to reopen it.
+  - Linux: the same `install.sh`, then `cua-driver serve` in the desktop session.
+  - Don't use `https://cua.ai/install.ps1` or `https://cua.ai/install.sh` (no `/driver/`): those install a different Cua package.
+- **Check**: `cua-driver status` must say "daemon is running"; `cua-driver doctor` lists problems (read its warnings, not just the exit code); `cua-driver call list_apps` must list apps you recognize.
+- **Call it** as an MCP server (`cua-driver mcp`; `cua-driver mcp-config --client <your agent>` prints the register command) or from the shell: `cua-driver call <tool> '<json>'`; `cua-driver list-tools` and `cua-driver describe <tool>` show the tools.
 - **Use it for**: sign-in pop-ups, native dialogs, other apps' windows, opening or fixing BrowserOS. Web-page work stays in Neo. One window, one step, then back to Neo.
 
 ### Neo pop-up windows (e.g. LinkedIn "Authorize")

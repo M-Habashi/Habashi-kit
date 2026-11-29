@@ -1,12 +1,13 @@
 """Compact tool-readiness checks for Habashi-kit/job, written for non-technical users.
 
-One checklist line per required tool: the browser (BrowserOS Neo) and the desktop helper
-(Cua Driver, https://github.com/trycua/cua) that handles windows outside the browser, such as
-sign-in pop-ups and native dialogs. A line carries text only when something is wrong, and that
-text is one plain-language step for the user.
+Three required tools, one checklist line each: the browser (BrowserOS Neo), the desktop helper
+(Cua Driver, https://github.com/trycua/cua/tree/main/libs/cua-driver) that handles windows outside
+the browser such as sign-in pop-ups and native dialogs, and the local helper tools. A line's
+`detail` says in a few words what is wrong; `todo` (only when the user must act) is that one step
+in plain words, so the card can gather every user step into one to-do list.
 
-With fix=True the agent-side fixes run first (open BrowserOS, start the Cua Driver daemon), so only
-steps that truly need the user remain. Browser problems block applications ("missing").
+With fix=True the agent-side fixes run first (open BrowserOS, install and start the Cua Driver
+with its official installer), so only steps that truly need the user remain.
 """
 
 from __future__ import annotations
@@ -24,17 +25,32 @@ from pathlib import Path
 
 NEO_URL_DEFAULT = "http://127.0.0.1:9010/mcp"
 BROWSER = "Browser (BrowserOS)"
-CUA = "Desktop helper (Cua Driver): pop-ups and other windows"
-CUA_REPO = "https://github.com/trycua/cua"
+CUA = "Desktop helper (Cua Driver)"
+CUA_REPO = "https://github.com/trycua/cua/tree/main/libs/cua-driver"
+CUA_DOCS = "https://cua.ai/docs/cua-driver/quickstart"
+# Official installers from the Cua Driver quickstart.
+CUA_INSTALL = {
+    "nt": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+           "irm https://cua.ai/driver/install.ps1 | iex"],
+    "posix": ["/bin/bash", "-c", '/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"'],
+}
+MAC = sys.platform == "darwin"
+# (detail, todo): what is wrong, and the user's one step ("" = the agent handles it).
 CUA_TEXT = {
-    "missing": "The desktop helper (Cua Driver) isn't installed. Say \"install it\" and I'll set it up.",
-    "stopped": "The desktop helper (Cua Driver) isn't running. Please restart your computer, then tell me.",
-    "live": "The desktop helper (Cua Driver) couldn't see your windows. Please restart your computer, then tell me.",
+    "missing": ("Not installed yet. I'll install it.", ""),
+    "install_failed": ("I couldn't install it.", "Install the desktop helper from cua.ai/docs/cua-driver/quickstart"),
+    "stopped": ("Not running.", "Allow CuaDriver under Accessibility and Screen Recording in System Settings"
+                if MAC else "Restart your computer"),
+    "live": ("It can't see your windows.", "Allow CuaDriver under Accessibility and Screen Recording in System Settings"
+             if MAC else "Restart your computer"),
 }
 
 
-def item(label: str, status: str, detail: str) -> dict[str, str]:
-    return {"label": label, "status": status, "detail": detail}
+def item(label: str, status: str, detail: str, todo: str = "") -> dict[str, str]:
+    entry = {"label": label, "status": status, "detail": detail}
+    if todo:
+        entry["todo"] = todo
+    return entry
 
 
 # --------------------------------------------------------------------------- process helpers
@@ -147,17 +163,17 @@ def neo_item(procs: list[str], neo_url: str, agent: str | None = None, fix: bool
     """One line: installed + open + responding (+ this agent can reach it)."""
     installs, running = browseros_install_paths(), browseros_running(procs)
     if not installs and not running:
-        return item(BROWSER, "missing", "BrowserOS isn't installed. Please install BrowserOS, then tell me.")
+        return item(BROWSER, "missing", "Not installed.", "Install BrowserOS from browseros.com")
     if not running and fix:
         command = browseros_command(installs)
         if command and launch(command):
             running = wait_until(lambda: mcp_answers(neo_url, 2)[0], 30)
     if not running:
-        return item(BROWSER, "missing", "BrowserOS is closed. Please open BrowserOS, then tell me.")
+        return item(BROWSER, "missing", "Closed.", "Open BrowserOS")
     if not mcp_answers(neo_url)[0]:
-        return item(BROWSER, "missing", "BrowserOS is open but not responding. Please close and reopen it.")
+        return item(BROWSER, "missing", "Open but not responding.", "Close BrowserOS and open it again")
     if agent and agent.lower().startswith("error"):
-        return item(BROWSER, "missing", "I can't connect to BrowserOS. Please close and reopen it, then tell me.")
+        return item(BROWSER, "missing", "I can't connect to it.", "Close BrowserOS and open it again")
     return item(BROWSER, "ok", "")
 
 
@@ -185,18 +201,38 @@ def cua_live_test(exe: str) -> bool:
     return code == 0 and '"window_id"' in out
 
 
+def cua_install() -> str | None:
+    """Run the official installer; return the new executable, or None."""
+    run_cmd(CUA_INSTALL["nt" if os.name == "nt" else "posix"], timeout=600)
+    return cua_path()
+
+
+def cua_start(exe: str) -> None:
+    if MAC:  # opens CuaDriver.app so macOS asks the user for its permissions
+        launch([exe, "permissions", "grant"])
+    else:
+        if os.name == "nt":
+            run_cmd([exe, "autostart", "kick"], timeout=30)
+        if not cua_running(exe):
+            launch([exe, "serve"])
+    wait_until(lambda: cua_running(exe), 20)
+
+
 def cua_item(live: bool = False, fix: bool = False) -> dict[str, str]:
-    """One line: installed + daemon running (+ can list windows)."""
+    """One line: installed + daemon running (+ can list windows). fix=True installs and starts it."""
     exe = cua_path()
+    if not exe and fix:
+        exe = cua_install()
+        if not exe:
+            return item(CUA, "missing", *CUA_TEXT["install_failed"])
     if not exe:
-        return item(CUA, "missing", CUA_TEXT["missing"])
+        return item(CUA, "pending", *CUA_TEXT["missing"])  # the agent installs it: not the user's job
     if fix and not cua_running(exe):
-        launch([exe, "serve"])
-        wait_until(lambda: cua_running(exe), 20)
+        cua_start(exe)
     if not cua_running(exe):
-        return item(CUA, "missing", CUA_TEXT["stopped"])
+        return item(CUA, "missing", *CUA_TEXT["stopped"])
     if live and not cua_live_test(exe):
-        return item(CUA, "missing", CUA_TEXT["live"])
+        return item(CUA, "missing", *CUA_TEXT["live"])
     return item(CUA, "ok", "")
 
 

@@ -14,6 +14,7 @@ Users are job seekers, not programmers. In everything you say to them:
 - Do every technical step yourself: run scripts, edit `profile.md`/`answers.md`/`rules.json`, set up tools, open apps. Never ask the user to run a command or edit a file.
 - Ask the user only for what only they can do: share documents, answer questions about themselves, install an app, sign in, open or reopen an app. Give one short step at a time.
 - Fill as much as you can from their resume first, then ask only for what's still missing.
+- **Ask only for what only the user knows.** Work out everything else yourself and never ask about it: file names, settings, job order, software lists, wording. If a sensible default exists, use it and mention it under **Assumed**.
 
 ## Simple Commands
 
@@ -21,10 +22,10 @@ The user only needs to say a few words. Workspace: `workspace/` unless the user 
 
 | User says | You do |
 | --- | --- |
-| **"start"** | Create the workspace if missing (`init_workspace.py`), run the Step 1 startup gate, then continue as for "what's next". |
-| **"what's next"**, **"next"**, **"continue"** | `python job/scripts/render/render.py next --workspace <workspace_dir> --neo-agent <ok\|error:msg> --json` → show its card, then do its `action` right away: `fix_browser` (Step 1A), `share_resume` (ask for the PDF), `fill_from_resume` (fill profile/settings yourself, `references/onboarding.md`), `ask_answers` (plain questions → `answers.md`), `answer_waiting` / `finish_open` (resume those applications), `confirm_search` (show the plan card; on "looks good" write today's date into `Search Plan Confirmed On` in `answers.md`; on changes, update `answers.md` and show the plan again), `find_jobs` (search with that plan, show a short list to approve, then Step 2 for each approved job). |
+| **"start"** | Create the workspace if missing (`init_workspace.py`), run Step 1 Getting Started, then continue as for "what's next". |
+| **"what's next"**, **"next"**, **"continue"** | `python job/scripts/render/render.py next --workspace <workspace_dir> --neo-agent <ok\|error:msg> --json` → show its card, then do its `action` right away: `fix_tools` (Step 1.1), `share_resume` (Step 1.2: ask for every document at once), `fill_from_resume` (Step 1.2: convert to Markdown, fill profile and settings yourself), `ask_info` (Step 1.3: every question in one message), `answer_waiting` / `finish_open` (resume those applications, all their questions in one message), `find_jobs` (search with the confirmed plan, show a short list to approve, then Step 2 for each approved job). |
 | **"status"**, **"my applications"** | `render.py ledger --workspace <workspace_dir>` card. |
-| **"change my search"** | Clear `Search Plan Confirmed On`, then do `confirm_search`. |
+| **"change my search"** | Clear `Search Plan Confirmed On`, then do `ask_info`. |
 
 **End every reply with a recommendation**: one plain line saying what you recommend doing next and why, e.g. *"Next I recommend checking your search plan, so I only apply where you want. Reply "next" to go ahead."* Do this after every message, not only finished steps. If there are two sensible paths, recommend one and name the other in a few words.
 
@@ -63,37 +64,40 @@ Show structured output (checklists, blocker notices, gate checks, reviews, batch
 - **Inline HTML render tool available** (e.g. `html_render`): `python job/scripts/render/render.py <preflight|ledger|card payload.json> --out <workspace_dir>/output/render/<name>.html`, then render that path. Don't restate the card in prose.
 - **No inline renderer**: add `--format text` and paste the plain-text output verbatim.
 - Single questions and one-line updates stay plain text. Payload format and examples: `references/rendering.md`.
+- **Keep every reply concise**: the card, then only the few points it doesn't show, then the one-line recommended next step (see Simple Commands). **One rendered card per reply is preferred, two at most**, and only when needed. Put related blocks in one `card` payload instead of rendering several cards.
 
-## Step 1: Startup Gate (Always Run First, Tools Before Documents)
+## Step 1: Getting Started (Always First, Three Steps in Order)
 
-Before opening job portals, drafting materials, or submitting anything:
-1. Call Neo `tabs` with action `list` yourself. That's the only check the script can't do for you.
-2. Run one command. It checks the apps first, then the documents. `--fix` first does every fix it can by itself (opens BrowserOS, starts the Cua Driver, sets up helper tools):
-   ```bash
-   python job/scripts/render/render.py preflight --workspace <workspace_dir> --fix --live --neo-agent <ok|error:message> --out <workspace_dir>/output/render/preflight.html
-   ```
-   If the workspace doesn't exist yet, run `python job/scripts/init_workspace.py <workspace_dir>` first.
-3. The card has **one line per required tool**: the browser (BrowserOS Neo), the desktop helper (Cua Driver), and helper tools. A line shows text only when something is wrong, and that text is already a plain-language step for the user. If everything is ready, show the card and move on. Otherwise show it and ask for the first step only. Exit code `2` means a blocker (the browser isn't usable, or required documents are missing): resolve it before anything else. `render.py tools --fix` rechecks just the apps.
+Before opening job portals, drafting materials, or submitting anything, call Neo `tabs` with action `list` yourself (the only check the script can't do), then run:
+```bash
+python job/scripts/render/render.py preflight --workspace <workspace_dir> --fix --live --neo-agent <ok|error:message> --out <workspace_dir>/output/render/preflight.html
+```
+If the workspace doesn't exist yet, run `python job/scripts/init_workspace.py <workspace_dir>` first. The card opens with a **Getting started** bar (items done out of total, per step), then one section per step. Show it at "start" and after each step. Exit code `2` = a required tool or document is missing: finish the steps in order before anything else.
+
+Each step asks the user **once**: gather everything you need from them into one message, wait for one reply, recheck, and move on. Never ask one item at a time.
+1. **Tools** (all three required): the browser (BrowserOS Neo), the desktop helper (Cua Driver), and helper tools. `--fix` does every fix it can by itself: opens BrowserOS, installs and starts the Cua Driver with its official installer, sets up helper tools. Whatever is left for the user appears in one list, *Please do these, then say "done"*. Ask for all of it in one message, then rerun the check. `render.py tools --fix` rechecks just the tools.
+2. **Documents**: ask in one message for the resume PDF plus any extras (certificates or licenses, transcripts, a cover-letter template, portfolio). The resume is the only required one. Save them in `docs/`, convert them to Markdown with `python job/scripts/docs_to_md.py <workspace_dir>`, then fill `profile.md` from that text yourself (`references/onboarding.md`). Also fill the cover-letter settings (`rules.json`) yourself without asking: name, file name, job order, software.
+3. **Your information, in one shot**: first fill every answer you can from the documents. Then show the `ask_info` card (`render.py next`). It lists the search plan (jobs, places, companies to prefer or avoid) and the standard answers (work authorization, sponsorship, start date, salary), with "Not set yet" where you have nothing. The user answers or corrects everything in one reply. Save it to `answers.md`, write today's date into `Search Plan Confirmed On`, and ask a follow-up only for what is still missing.
 
 ### 1A. Tools: Browser vs. OS Computer Use
 1. **Browser = BrowserOS Neo, always.** Do all web work in Neo: pages, forms, uploads, tabs, and saved passwords. Don't switch to another browser.
    - If Neo can't be reached or a call errors, check and debug it (is BrowserOS running, does the MCP answer, retry).
-   - Not installed: stop and ask the user to install BrowserOS Neo.
+   - Not installed: put "Install BrowserOS from browseros.com" in the one to-do message.
    - Installed but closed or broken: use the Cua Driver to open or fix it, then continue in Neo.
-2. **Desktop helper = Cua Driver** ([github.com/trycua/cua](https://github.com/trycua/cua), open source, works with any agent). Required next to BrowserOS Neo. Use it for windows outside the web page: sign-in pop-ups (e.g. LinkedIn "Authorize"), native dialogs, opening or fixing BrowserOS. One window, one step, then back to Neo. Details: `references/browser-and-tools.md` §3.
-   - Not installed: install it yourself with the official command from its GitHub README (Windows: `irm https://cua.ai/driver/install.ps1 | iex`), then `cua-driver doctor`.
-   - Use it as an MCP server (`cua-driver mcp`) or from the shell (`cua-driver call <tool> '<json>'`).
-   - If it can't be used, fall back to PowerShell (`references/browser-and-tools.md` §3). Ask the user only if that also fails.
+2. **Desktop helper = Cua Driver** (required). Source: [github.com/trycua/cua/tree/main/libs/cua-driver](https://github.com/trycua/cua/tree/main/libs/cua-driver); install guide: [cua.ai/docs/cua-driver/quickstart](https://cua.ai/docs/cua-driver/quickstart). Open source, works with any agent. Use it for windows outside the web page: sign-in pop-ups (e.g. LinkedIn "Authorize"), native dialogs, opening or fixing BrowserOS. One window, one step, then back to Neo.
+   - Not installed: `--fix` installs it. By hand, use the official installer: Windows `irm https://cua.ai/driver/install.ps1 | iex`, then `cua-driver autostart kick`; macOS and Linux `/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"`, then `cua-driver permissions grant` on macOS (the user turns on Accessibility and Screen Recording) or `cua-driver serve` on Linux. Check with `cua-driver status` ("daemon is running") and `cua-driver doctor`.
+   - Use it as an MCP server (`cua-driver mcp`; `cua-driver mcp-config --client <your agent>` prints the register command) or from the shell (`cua-driver call <tool> '<json>'`). Details: `references/browser-and-tools.md` §3.
+   - If it still can't be used, fall back to PowerShell for that one window (`references/browser-and-tools.md` §3), and keep the fix in the user's to-do message.
 3. **Who does the work**: whoever takes a task completes it end to end, including pop-ups and OS-level steps; never hand part of a task to another agent. A helper agent may take a whole task (one application, one job search) at reasoning effort high and standard speed unless the user asks otherwise. Report every finished task in one plain line, "Done by <model> (<effort>, <speed>)", adding "sent by <model>" if it was handed over, and record the same with `--done-by`/`--sent-by` in the ledger. Details: `references/browser-and-tools.md` §3.
-4. **Helper tools**: Python `reportlab` + `pymupdf` for cover letters; Node.js packages for `scripts/neo/`. `--fix` installs them; only a missing Node.js needs the user.
+4. **Helper tools** (required): Python `pymupdf` (documents to Markdown) and `reportlab` (cover letters); Node.js packages for `scripts/neo/`. `--fix` installs them; only a missing Node.js goes in the user's to-do message.
 5. **Renderer**: note whether an inline HTML render tool exists. This sets `html` or `text` mode for the whole session (see Output Rendering above).
 
 ### 1B. Documents & Profile
 The preflight card inspects the workspace (`workspace/` by default) for you:
-1. **Required**: Resume / CV PDF in `docs/`; `profile.md` (contact info, links, education with exact GPA/scales, work history in CV order, confirmed skills); `answers.md` (work authorization & sponsorship wording, start date, salary rule, target roles/locations); `rules.json` (author name, file prefix, software lists, forbidden claims, employer order, aliases).
+1. **Required from the user**: only the resume / CV PDF and the step 3 answers. You fill the rest yourself: `profile.md` (contact info, links, education with exact GPA/scales, work history in CV order, confirmed skills), `answers.md` fields the documents answer, and `rules.json` (author name, file prefix, software lists, forbidden claims, employer order, aliases).
 2. **Preferences**: `preferences.md` holds how the user likes you to work. Read it at the start of every session and follow it.
-3. **Optional (ask if applicable)**: certifications or licenses, transcripts, references or a cover-letter template, portfolio/GitHub/work samples.
-4. If required items are missing, ask for the resume first, fill everything you can from it yourself, then ask plain questions for the rest. Extract CV facts once into `profile.md` (see `references/onboarding.md`). During normal runs, read `profile.md` instead of re-parsing the PDF; reopen the PDF only for uploads or profile updates.
+3. **Optional extras** (asked once, with the resume): certifications or licenses, transcripts, a cover-letter template, portfolio/GitHub/work samples.
+4. Follow the order in Step 1: all documents in one request, convert them to Markdown, fill everything you can yourself, then one message with every remaining question. Extract CV facts once into `profile.md` (see `references/onboarding.md`). During normal runs, read `profile.md` instead of the documents; open the PDF only to upload it.
 
 ## Step 2: Core Workflow (Single Job or Batch)
 
@@ -128,7 +132,7 @@ Fill every field strictly from `profile.md` and `answers.md`. Never fabricate li
 
 ### 4. Tailored 1-Page Cover Letter (When Requested or Offered)
 When the portal asks for or accepts a cover letter (and early blockers are cleared):
-1. Author a role-specific JSON spec based on `templates/cover-letter-spec.json`.
+1. Author a role-specific JSON spec based on `templates/cover-letter-spec.json`. If the user shared a cover-letter template (optional), follow its structure and tone. Nothing else is needed from the user.
 2. Lint and build via:
    ```bash
    python job/scripts/coverletter/lint.py <spec.json> --rules <workspace_dir>/rules.json

@@ -20,10 +20,11 @@ Check your available tools at preflight (Step 1B) and remember the result:
 
 | Moment | Command / payload |
 | --- | --- |
-| Step 1 startup gate (tools, then documents) | `render.py preflight --workspace <ws> --fix --live --neo-agent ok` (exit `2` = blocker → resolve first). Apps only: `render.py tools --fix --live --neo-agent ok`. One line per app; text appears only when the user must do something, written in plain words |
+| Step 1 Getting Started (tools, documents, your information) | `render.py preflight --workspace <ws> --fix --live --neo-agent ok` (exit `2` = blocker → resolve first). Tools only: `render.py tools --fix --live --neo-agent ok`. A **Getting started** bar (done out of total, per step), then one section per step and one line per item; every step the user must do for the tools is gathered in one "Please do these" list |
+| What's next / one-shot questions | `render.py next --workspace <ws> --json`: the bar while setup is unfinished, then the card for its `action` (`ask_info` lists every remaining question in one card) |
 | Early blocker / skip notice | `card` with a `kv` block (requirement vs. profile) and an info `note`; see `examples/blocker.json` |
 | Pre-submit gate check (Step 2.5) | `card` with one `checklist`; see `examples/submit-gates.json` |
-| Job report: filled, blocked or submitted (SKILL.md "Reporting a Job") | `render.py job --status ... --id ... --title ...`; several jobs: `card` with one `job` block each, see `examples/job-report.json`. One numbered line per job: number, ID, status, company, position, date and time (`Nov, 26 - 23:58`). Use it as is; don't redesign it. Several jobs stack into one table that scrolls sideways when narrow. Status is colored text only: orange filled, red blocked, green submitted |
+| Job report: filled, blocked or submitted (SKILL.md "Reporting a Job") | `render.py job --status ... --id ... --title ...`; several jobs: `card` with one `job` block each, see `examples/job-report.json`. One numbered line per job: number, ID, status, company, position, date and time (`Nov, 26 - 23:58`). Use it as is; don't redesign it. Several jobs stack into one table. On a phone each job takes two lines (number, ID, status, date; then company and position), so the date always shows. Status is colored text only: orange filled, red blocked, green submitted |
 | Batch summary / needs-your-input list | `card` with a `table` (a `Status` column becomes pills); see `examples/batch-summary.json` |
 | Application history | `render.py ledger --workspace <ws>` |
 
@@ -42,14 +43,15 @@ Plain text stays plain in every mode: a single question, the "save to `answers.m
     {"type": "table", "columns": ["Employer", "Status"], "rows": [["...", "verified"]]},
     {"type": "list", "items": ["..."]},
     {"type": "note", "tone": "warning", "text": "..."},
-    {"type": "job", "status": "filled | blocked | submitted", "id": "...", "title": "...", "employer": "...", "location": "...", "date": "YYYY-MM-DD HH:MM", "url": "optional"}
+    {"type": "job", "status": "filled | blocked | submitted", "id": "...", "title": "...", "employer": "...", "location": "...", "date": "YYYY-MM-DD HH:MM", "url": "optional"},
+    {"type": "progress", "label": "Getting started", "steps": [{"label": "Tools", "done": 3, "total": 3}]}
   ]
 }
 ```
 
 - Checklist statuses: `ok`, `missing`, `blocked`, `warn`, `pending`, `optional`, `skipped`. All ledger statuses (`verified`, `submitted`, `submission_attempted`, `outcome_unknown`, ...) also map to colored pills.
 - Consecutive `job` blocks render as one table, one line per job; a card made only of `job` blocks shows no header.
-- Without `badge`, the header pill is computed from the checklist items: `N missing`, `N to check`, or `Ready`.
+- Without `badge`, the header pill is computed from the checklist items: `N missing`, `N to check`, or `Ready`. A card with a `progress` block gets no computed pill.
 - Write the payload to a temp file (or pipe it with `card -`). `--json` on `preflight`/`ledger` prints the payload so you can add blocks before rendering it with `card`.
 - All values are HTML-escaped. Put only real data in payloads; never put personal data in the repo's `examples/`.
 

@@ -34,7 +34,7 @@
    ```bash
    python job/scripts/render/render.py preflight --workspace workspace --fix --live --format text
    ```
-   Requirements: **BrowserOS Neo** for all browser work, and **Cua Driver** ([github.com/trycua/cua](https://github.com/trycua/cua)) for windows outside the browser, such as sign-in pop-ups and native dialogs. No specific AI app is required.
+   Required tools: **BrowserOS Neo** ([browseros.com](https://www.browseros.com)) for all browser work, **Cua Driver** ([source](https://github.com/trycua/cua/tree/main/libs/cua-driver), [install guide](https://cua.ai/docs/cua-driver/quickstart)) for windows outside the browser such as sign-in pop-ups and native dialogs, and the helper tools (Python, Node.js). The agent installs the Cua Driver and helper packages itself and asks you once for anything left. No specific AI app is required.
 5. **Point your AI agent at `job/SKILL.md`** and run your first job search or application. The skill uses BrowserOS Neo for all browser work and the Cua Driver only for windows outside the browser.
 
 ## Quickstart (`Habashi-kit/writing`)
@@ -71,9 +71,10 @@ Habashi-kit/
 │   │   └── cover-letter-spec.json
 │   ├── scripts/                    # Deterministic CLI & browser helpers
 │   │   ├── init_workspace.py
+│   │   ├── docs_to_md.py           # Your documents (PDF) -> Markdown text
 │   │   ├── ledger/ledger.py
-│   │   ├── render/render.py        # preflight | tools | ledger | card -> HTML or text
-│   │   ├── render/toolcheck.py     # BrowserOS Neo + Cua Driver checks
+│   │   ├── render/render.py        # preflight | tools | next | job | ledger | card -> HTML or text
+│   │   ├── render/toolcheck.py     # BrowserOS Neo + Cua Driver checks (installs the Cua Driver)
 │   │   ├── coverletter/
 │   │   │   ├── lint.py
 │   │   │   └── build.py
